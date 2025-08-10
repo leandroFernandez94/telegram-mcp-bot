@@ -1,6 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { appConfig } from "../config/config.js";
-import type { AiResponse } from "../types/index.js";
+import type { AiResponse, McpTool } from "../types/index.js";
+import { promptsFromBotToIA, promptSchemas } from "../prompts.js";
 
 export class GeminiService {
   private ai: GoogleGenAI;
@@ -21,10 +22,7 @@ export class GeminiService {
         contents: prompt,
         config: {
           systemInstruction:
-            systemInstruction ||
-            `You are a helpful AI assistant integrated with a Telegram bot. 
-          You have access to various tools through an MCP (Model Context Protocol) server. 
-          Be concise and helpful in your responses. If you need to use tools, explain what you're doing.`,
+            systemInstruction || promptsFromBotToIA.defaultSystemInstruction,
           temperature: 0.7,
           maxOutputTokens: 2048,
         },
@@ -53,55 +51,127 @@ export class GeminiService {
     suggestedAction?: string;
   }> {
     try {
-      const prompt = `Analyze this user message and determine the intent:
-      Message: "${message}"
-      
-      Respond with JSON in this format:
-      {
-        "intent": "action_request" | "general_question" | "greeting" | "help",
-        "confidence": 0-1,
-        "suggestedAction": "optional action name if intent is action_request"
-      }`;
+      const prompt = promptsFromBotToIA.askUserIntentPrompt(message);
 
       const response = await this.ai.models.generateContent({
         model: "gemini-2.0-flash-001",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
-          responseSchema: {
-            type: "object",
-            properties: {
-              intent: {
-                type: "string",
-                enum: [
-                  "action_request",
-                  "general_question",
-                  "greeting",
-                  "help",
-                ],
-              },
-              confidence: {
-                type: "number",
-                minimum: 0,
-                maximum: 1,
-              },
-              suggestedAction: {
-                type: "string",
-              },
-            },
-            required: ["intent", "confidence"],
-          },
+          responseSchema: promptSchemas.UserIntentSchema,
+          temperature: 0.1, // Lower temperature for more reliable JSON
         },
       });
 
-      console.log("Intent analysis response:", response);
+      console.log("Intent analysis response:", response.text);
 
-      return JSON.parse(response.text || "{}");
+      // More robust JSON parsing
+      const text = response.text?.trim();
+      if (!text) {
+        throw new Error("Empty response from Gemini");
+      }
+
+      return JSON.parse(text);
     } catch (error) {
       console.error("Error analyzing intent:", error);
       return {
         intent: "general_question",
         confidence: 0.5,
+      };
+    }
+  }
+
+  async analyzeToolSelection(
+    userMessage: string,
+    availableTools: McpTool[]
+  ): Promise<{
+    action: "execute_automatically" | "ask_confirmation" | "no_tool_needed";
+    confidence: number;
+    tool?: {
+      name: string;
+      reasoning: string;
+      parameters: Record<string, any>;
+    };
+    message: string;
+  }> {
+    try {
+      const prompt = promptsFromBotToIA.analyzeToolSelectionPrompt(
+        userMessage,
+        availableTools
+      );
+
+      const response = await this.ai.models.generateContent({
+        model: "gemini-2.0-flash-001",
+        contents: prompt,
+        config: {
+          systemInstruction: promptsFromBotToIA.toolAnalysisSystemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: promptSchemas.ToolAnalysisSchema,
+          temperature: 0.1, // Lower temperature for more reliable JSON
+        },
+      });
+
+      // More robust JSON parsing
+      const text = response.text?.trim();
+      if (!text) {
+        throw new Error("Empty response from Gemini");
+      }
+
+      return JSON.parse(text);
+    } catch (error) {
+      console.error("Error analyzing tool selection:", error);
+      return {
+        action: "no_tool_needed",
+        confidence: 0.0,
+        message:
+          "I encountered an error analyzing your request. Please try again.",
+      };
+    }
+  }
+
+  async parseToolParameters(
+    userInput: string,
+    toolName: string,
+    toolSchema: any
+  ): Promise<{
+    action: "execute" | "ask_more";
+    parameters?: Record<string, any>;
+    message?: string;
+  }> {
+    try {
+      const prompt = promptsFromBotToIA.parseToolParametersPrompt(
+        userInput,
+        toolName,
+        toolSchema
+      );
+
+      const response = await this.ai.models.generateContent({
+        model: "gemini-2.0-flash-001",
+        contents: prompt,
+        config: {
+          systemInstruction:
+            promptsFromBotToIA.parameterParsingSystemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: promptSchemas.ParameterParsingSchema,
+          temperature: 0.1, // Lower temperature for more reliable JSON
+        },
+      });
+
+      console.log("Parameter parsing response:", response.text);
+
+      // More robust JSON parsing
+      const text = response.text?.trim();
+      if (!text) {
+        throw new Error("Empty response from Gemini");
+      }
+
+      return JSON.parse(text);
+    } catch (error) {
+      console.error("Error parsing tool parameters:", error);
+      return {
+        action: "ask_more",
+        message:
+          "I couldn't understand the parameters. Please provide more details.",
       };
     }
   }
@@ -113,25 +183,12 @@ export class GeminiService {
     userQuery?: string
   ): Promise<string> {
     try {
-      const prompt = `Format this MCP tool response for a user in a clear, helpful way.
-
-Tool Name: ${toolName}
-Tool Description: ${toolDescription}
-${userQuery ? `User's Original Request: ${userQuery}` : ""}
-
-Raw MCP Response:
-${JSON.stringify(mcpResponse, null, 2)}
-
-Please format this response to be:
-1. User-friendly and easy to read
-2. Highlight key information
-3. Use appropriate emojis and formatting
-4. Hide technical details unless important
-5. Make it conversational and helpful
-6. Use Telegram Markdown formatting (*bold*, _italic_, \`code\`)
-
-If the response contains errors, explain them clearly.
-If it's successful, present the data in a digestible format.`;
+      const prompt = promptsFromBotToIA.formatMcpResponsePrompt(
+        toolName,
+        toolDescription,
+        mcpResponse,
+        userQuery
+      );
 
       const response = await this.ai.models.generateContent({
         model: "gemini-2.0-flash-001",

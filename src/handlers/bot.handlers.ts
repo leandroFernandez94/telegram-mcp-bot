@@ -4,18 +4,13 @@ import { GeminiService } from "../services/gemini.service.js";
 import {
   formatWelcomeMessage,
   formatHelpMessage,
-  formatToolsList,
-  formatPromptsList,
-  formatResourcesList,
   formatErrorMessage,
-  formatSuccessMessage,
   getSessionState,
   setSessionState,
   setSelectedTool,
   getSelectedTool,
   clearSelectedTool,
   truncateText,
-  parseMarkdownJson,
 } from "../utils/formatters.js";
 
 export class BotHandlers {
@@ -43,83 +38,6 @@ export class BotHandlers {
     }
   }
 
-  async handleMenu(ctx: BotContext) {
-    try {
-      if (!this.mcpService.isServerConnected()) {
-        await ctx.reply(
-          "⚠️ MCP server is not connected. Please contact the administrator."
-        );
-        return;
-      }
-
-      const tools = await this.mcpService.listTools();
-      const message = formatToolsList(tools);
-
-      setSessionState(ctx, "selecting_action");
-      await ctx.reply(truncateText(message), { parse_mode: "Markdown" });
-    } catch (error) {
-      console.error("Error in menu handler:", error);
-      await ctx.reply(formatErrorMessage(error));
-    }
-  }
-
-  async handleTools(ctx: BotContext) {
-    try {
-      if (!this.mcpService.isServerConnected()) {
-        await ctx.reply(
-          "⚠️ MCP server is not connected. Please contact the administrator."
-        );
-        return;
-      }
-
-      const tools = await this.mcpService.listTools();
-      const message = formatToolsList(tools);
-
-      await ctx.reply(truncateText(message), { parse_mode: "Markdown" });
-    } catch (error) {
-      console.error("Error in tools handler:", error);
-      await ctx.reply(formatErrorMessage(error));
-    }
-  }
-
-  async handlePrompts(ctx: BotContext) {
-    try {
-      if (!this.mcpService.isServerConnected()) {
-        await ctx.reply(
-          "⚠️ MCP server is not connected. Please contact the administrator."
-        );
-        return;
-      }
-
-      const prompts = await this.mcpService.listPrompts();
-      const message = formatPromptsList(prompts);
-
-      await ctx.reply(truncateText(message), { parse_mode: "Markdown" });
-    } catch (error) {
-      console.error("Error in prompts handler:", error);
-      await ctx.reply(formatErrorMessage(error));
-    }
-  }
-
-  async handleResources(ctx: BotContext) {
-    try {
-      if (!this.mcpService.isServerConnected()) {
-        await ctx.reply(
-          "⚠️ MCP server is not connected. Please contact the administrator."
-        );
-        return;
-      }
-
-      const resources = await this.mcpService.listResources();
-      const message = formatResourcesList(resources);
-
-      await ctx.reply(truncateText(message), { parse_mode: "Markdown" });
-    } catch (error) {
-      console.error("Error in resources handler:", error);
-      await ctx.reply(formatErrorMessage(error));
-    }
-  }
-
   async handleStatus(ctx: BotContext) {
     try {
       const isConnected = this.mcpService.isServerConnected();
@@ -139,7 +57,7 @@ export class BotHandlers {
       clearSelectedTool(ctx);
       setSessionState(ctx, "main_menu");
       await ctx.reply(
-        "❌ **Operation cancelled.** You're back to the main menu. Use /menu to see available actions."
+        "❌ **Operation cancelled.** You're back to the main menu. Just send me any message and I'll help you!"
       );
     } catch (error) {
       console.error("Error in cancel handler:", error);
@@ -157,72 +75,210 @@ export class BotHandlers {
 
       const sessionState = getSessionState(ctx);
 
-      // Check if user is selecting an action by number
-      if (sessionState === "selecting_action") {
-        const actionNumber = parseInt(messageText.trim());
-        if (!isNaN(actionNumber)) {
-          await this.handleActionSelection(ctx, actionNumber);
-          return;
-        }
-      }
-
       // Check if user is providing parameters for a selected tool
       if (sessionState === "collecting_parameters") {
         await this.handleParameterCollection(ctx, messageText);
         return;
       }
 
-      // Regular AI chat mode
-      await this.handleAiChat(ctx, messageText);
+      // Check if user is confirming tool execution
+      if (sessionState === "awaiting_confirmation") {
+        await this.handleToolConfirmation(ctx, messageText);
+        return;
+      }
+
+      // Main intelligent flow: analyze message and decide what to do
+      await this.handleIntelligentFlow(ctx, messageText);
     } catch (error) {
       console.error("Error in message handler:", error);
       await ctx.reply(formatErrorMessage(error));
     }
   }
 
-  private async handleActionSelection(ctx: BotContext, actionNumber: number) {
+  private async handleIntelligentFlow(ctx: BotContext, message: string) {
     try {
       if (!this.mcpService.isServerConnected()) {
-        await ctx.reply("⚠️ MCP server is not connected.");
+        await ctx.reply(
+          "⚠️ MCP server is not connected. I can still chat with you, but won't have access to external tools."
+        );
+
+        // Fall back to general AI response
+        const response = await this.geminiService.generateResponse(message);
+        await ctx.reply(truncateText(response.text));
         return;
       }
 
+      // Get available tools
       const tools = await this.mcpService.listTools();
 
-      if (actionNumber < 1 || actionNumber > tools.length) {
+      if (tools.length === 0) {
+        // No tools available, just provide AI response
+        const response = await this.geminiService.generateResponse(message);
+        await ctx.reply(truncateText(response.text));
+        return;
+      }
+
+      // Analyze what tool (if any) should be used
+      const analysis = await this.geminiService.analyzeToolSelection(
+        message,
+        tools
+      );
+
+      console.log("Tool analysis result:", analysis);
+
+      if (analysis.action === "no_tool_needed") {
+        // Provide general AI response
+        const response = await this.geminiService.generateResponse(message);
+        await ctx.reply(truncateText(response.text));
+        setSessionState(ctx, "main_menu");
+        return;
+      }
+
+      if (!analysis.tool) {
         await ctx.reply(
-          `Please select a valid action number (1-${tools.length}) or send a message for AI chat.`
+          "I understand you want to use a tool, but I couldn't determine which one. Could you be more specific?"
         );
         return;
       }
 
-      const selectedTool = tools[actionNumber - 1];
+      const selectedTool = tools.find(
+        (tool) => tool.name === analysis.tool?.name
+      );
+      if (!selectedTool) {
+        await ctx.reply(
+          "I couldn't find the recommended tool. Please try again."
+        );
+        return;
+      }
 
-      // Store the selected tool in session
+      // Store the selected tool
       setSelectedTool(ctx, selectedTool);
 
-      await ctx.reply(
-        `🔧 **Selected Tool:** ${selectedTool.name}\n\n${selectedTool.description}\n\nPlease provide the required parameters or I'll help you with that.`
+      if (analysis.action === "execute_automatically") {
+        // High confidence - try to execute automatically
+        await this.attemptAutomaticExecution(
+          ctx,
+          message,
+          selectedTool,
+          analysis
+        );
+      } else if (analysis.action === "ask_confirmation") {
+        // Medium confidence - ask for confirmation first
+        await this.askForToolConfirmation(ctx, selectedTool, analysis);
+      }
+    } catch (error) {
+      console.error("Error in intelligent flow:", error);
+      await ctx.reply(formatErrorMessage(error));
+    }
+  }
+
+  private async attemptAutomaticExecution(
+    ctx: BotContext,
+    userMessage: string,
+    selectedTool: any,
+    analysis: any
+  ) {
+    try {
+      // First, try to parse parameters from the user's message
+      const parsing = await this.geminiService.parseToolParameters(
+        userMessage,
+        selectedTool.name,
+        selectedTool.inputSchema
       );
 
-      // Use AI to help with tool parameters
-      const helpPrompt = `Help the user use the MCP tool "${
-        selectedTool.name
-      }". Here's the tool description: ${
-        selectedTool.description
-      }. Schema: ${JSON.stringify(
-        selectedTool.inputSchema
-      )}. Ask them for the required parameters in a user-friendly way. Be specific about what information they need to provide.`;
+      if (parsing.action === "execute" && parsing.parameters) {
+        // We have all parameters, execute the tool
+        await ctx.reply(
+          `🤖 *Executing ${selectedTool.name}...*\n\n${analysis.recommendedTool.reasoning}`
+        );
 
-      const response = await this.geminiService.generateResponse(helpPrompt);
+        const result = await this.mcpService.callTool(
+          selectedTool.name,
+          parsing.parameters
+        );
 
-      console.log("AI response for tool parameters:", response.text);
-      await ctx.reply(truncateText(response.text));
+        const formattedResponse = await this.geminiService.formatMcpResponse(
+          selectedTool.name,
+          selectedTool.description,
+          result,
+          userMessage
+        );
 
-      // Set state to collect parameters
-      setSessionState(ctx, "collecting_parameters");
+        await ctx.reply(truncateText(formattedResponse), {
+          parse_mode: "Markdown",
+        });
+
+        clearSelectedTool(ctx);
+        setSessionState(ctx, "main_menu");
+      } else {
+        // We need more parameters
+        await ctx.reply(
+          `🔧 **I'll help you use: ${selectedTool.name}**\n\n${
+            selectedTool.description
+          }\n\n${parsing.message || "Please provide the required information."}`
+        );
+        setSessionState(ctx, "collecting_parameters");
+      }
     } catch (error) {
-      console.error("Error in action selection:", error);
+      console.error("Error in automatic execution:", error);
+      await ctx.reply(formatErrorMessage(error));
+      clearSelectedTool(ctx);
+      setSessionState(ctx, "main_menu");
+    }
+  }
+
+  private async askForToolConfirmation(
+    ctx: BotContext,
+    selectedTool: any,
+    analysis: any
+  ) {
+    try {
+      await ctx.reply(
+        `🤔 **I think I can help with: ${selectedTool.name}**\n\n${selectedTool.description}\n\n*Reasoning:* ${analysis.recommendedTool.reasoning}\n\n**Would you like me to proceed?** (yes/no)`,
+        { parse_mode: "Markdown" }
+      );
+      setSessionState(ctx, "awaiting_confirmation");
+    } catch (error) {
+      console.error("Error asking for confirmation:", error);
+      await ctx.reply(formatErrorMessage(error));
+    }
+  }
+
+  private async handleToolConfirmation(ctx: BotContext, response: string) {
+    try {
+      const selectedTool = getSelectedTool(ctx);
+      if (!selectedTool) {
+        await ctx.reply("⚠️ No tool selected. Please start over.");
+        setSessionState(ctx, "main_menu");
+        return;
+      }
+
+      const isConfirming =
+        /^(yes|y|ok|okay|sure|proceed|go|do it|execute)$/i.test(
+          response.trim()
+        );
+      const isDeclining = /^(no|n|cancel|stop|abort|nevermind|nope)$/i.test(
+        response.trim()
+      );
+
+      if (isConfirming) {
+        await ctx.reply(
+          `✅ **Great! I'll help you use: ${selectedTool.name}**\n\n${selectedTool.description}\n\nPlease provide the required information.`
+        );
+        setSessionState(ctx, "collecting_parameters");
+      } else if (isDeclining) {
+        await ctx.reply(
+          "❌ **No problem!** Is there anything else I can help you with?"
+        );
+        clearSelectedTool(ctx);
+        setSessionState(ctx, "main_menu");
+      } else {
+        await ctx.reply(
+          "Please respond with 'yes' to proceed or 'no' to cancel."
+        );
+      }
+    } catch (error) {
+      console.error("Error in tool confirmation:", error);
       await ctx.reply(formatErrorMessage(error));
     }
   }
@@ -232,7 +288,7 @@ export class BotHandlers {
       const selectedTool = getSelectedTool(ctx);
 
       if (!selectedTool) {
-        await ctx.reply("⚠️ No tool selected. Please use /menu to start over.");
+        await ctx.reply("⚠️ No tool selected. Please start over.");
         setSessionState(ctx, "main_menu");
         return;
       }
@@ -244,132 +300,45 @@ export class BotHandlers {
         return;
       }
 
-      // Use AI to parse the user input and create parameters for the tool
-      const parsePrompt = `The user wants to execute the MCP tool "${
-        selectedTool.name
-      }" with this input: "${userInput}".
-
-Tool schema: ${JSON.stringify(selectedTool.inputSchema)}
-
-Parse the user input and create the appropriate parameters object for this tool. If the user input doesn't provide enough information, ask for the missing parameters specifically.
-
-Respond with JSON only.`;
-
-      const response = await this.geminiService.generateResponse(
-        parsePrompt,
-        `
-        You are helping parse user input for MCP tool execution. 
-        Always respond with valid JSON in this format:
-        
-        If you have enough information to execute:
-        {
-          "action": "execute",
-          "parameters": { /* the parsed parameters object matching the tool schema */ }
-        }
-        
-        If you need more information:
-        {
-          "action": "ask_more",
-          "message": "Specific question about what's missing"
-        }
-        
-        Be specific when asking for missing information and match the exact parameter names from the schema.
-      `
+      // Parse the user input for tool parameters
+      const parsing = await this.geminiService.parseToolParameters(
+        userInput,
+        selectedTool.name,
+        selectedTool.inputSchema
       );
 
-      console.log("Parameter parsing response:", response.text);
+      if (parsing.action === "execute" && parsing.parameters) {
+        // Execute the tool
+        await ctx.reply("🔄 Executing tool...");
 
-      try {
-        const parsed = parseMarkdownJson(response.text);
-
-        if (parsed.action === "execute" && parsed.parameters) {
-          // Execute the tool
-          await ctx.reply("🔄 Executing tool...");
-
-          const result = await this.mcpService.callTool(
-            selectedTool.name,
-            parsed.parameters
-          );
-
-          // Format the response using AI
-          const formattedResponse = await this.geminiService.formatMcpResponse(
-            selectedTool.name,
-            selectedTool.description,
-            result,
-            userInput
-          );
-
-          await ctx.reply(
-            `✅ **Tool executed successfully!**\n\n${formattedResponse}`,
-            { parse_mode: "Markdown" }
-          );
-
-          // Clear selection and return to main menu
-          clearSelectedTool(ctx);
-          setSessionState(ctx, "main_menu");
-        } else if (parsed.action === "ask_more") {
-          // Ask for more information
-          await ctx.reply(parsed.message || "Please provide more information.");
-          // Stay in collecting_parameters state
-        } else {
-          throw new Error("Invalid response format from AI");
-        }
-      } catch (parseError) {
-        console.error("Error parsing AI response for parameters:", parseError);
-        await ctx.reply(
-          `I couldn't parse your input properly. ${response.text}`
+        const result = await this.mcpService.callTool(
+          selectedTool.name,
+          parsing.parameters
         );
-        // Stay in collecting_parameters state for retry
+
+        const formattedResponse = await this.geminiService.formatMcpResponse(
+          selectedTool.name,
+          selectedTool.description,
+          result,
+          userInput
+        );
+
+        await ctx.reply(truncateText(formattedResponse), {
+          parse_mode: "Markdown",
+        });
+
+        clearSelectedTool(ctx);
+        setSessionState(ctx, "main_menu");
+      } else {
+        // Ask for more information
+        await ctx.reply(parsing.message || "Please provide more information.");
+        // Stay in collecting_parameters state
       }
     } catch (error) {
       console.error("Error in parameter collection:", error);
       await ctx.reply(formatErrorMessage(error));
       clearSelectedTool(ctx);
       setSessionState(ctx, "main_menu");
-    }
-  }
-
-  private async handleAiChat(ctx: BotContext, message: string) {
-    try {
-      // Analyze user intent
-      const intent = await this.geminiService.analyzeUserIntent(message);
-
-      // For high-confidence action requests, list available tools
-      if (
-        intent.intent === "action_request" &&
-        intent.confidence > 0.7 &&
-        this.mcpService.isServerConnected()
-      ) {
-        const tools = await this.mcpService.listTools();
-
-        if (tools.length > 0) {
-          const systemInstruction = `The user is asking for an action. Here are the available MCP tools: ${JSON.stringify(
-            tools
-          )}. 
-          Suggest which tool might be helpful for their request: "${message}". 
-          If you think a specific tool would help, mention it and ask if they'd like to use it.
-          If no tool seems relevant, provide a general helpful response.`;
-
-          const response = await this.geminiService.generateResponse(
-            message,
-            systemInstruction
-          );
-
-          console.log("AI response for action request:", response.text);
-          console.log("AI function calls:", response.functionCalls);
-          await ctx.reply(truncateText(response.text));
-          return;
-        }
-      }
-
-      // Regular AI response
-      const response = await this.geminiService.generateResponse(message);
-      await ctx.reply(truncateText(response.text));
-
-      setSessionState(ctx, "main_menu");
-    } catch (error) {
-      console.error("Error in AI chat:", error);
-      await ctx.reply(formatErrorMessage(error));
     }
   }
 }

@@ -83,19 +83,9 @@ export class TelegramBot {
   }
 
   private setupHandlers() {
-    // Command handlers
+    // Essential command handlers only
     this.bot.start(this.handlers.handleStart.bind(this.handlers));
     this.bot.help(this.handlers.handleHelp.bind(this.handlers));
-    this.bot.command("menu", this.handlers.handleMenu.bind(this.handlers));
-    this.bot.command("tools", this.handlers.handleTools.bind(this.handlers));
-    this.bot.command(
-      "prompts",
-      this.handlers.handlePrompts.bind(this.handlers)
-    );
-    this.bot.command(
-      "resources",
-      this.handlers.handleResources.bind(this.handlers)
-    );
     this.bot.command("status", this.handlers.handleStatus.bind(this.handlers));
     this.bot.command("cancel", this.handlers.handleCancel.bind(this.handlers));
 
