@@ -134,7 +134,7 @@ export class BotHandlers {
         return;
       }
 
-      if (!analysis.tool) {
+      if (!analysis.tool_name) {
         await ctx.reply(
           "I understand you want to use a tool, but I couldn't determine which one. Could you be more specific?"
         );
@@ -142,7 +142,7 @@ export class BotHandlers {
       }
 
       const selectedTool = tools.find(
-        (tool) => tool.name === analysis.tool?.name
+        (tool) => tool.name === analysis.tool_name
       );
       if (!selectedTool) {
         await ctx.reply(
@@ -160,7 +160,7 @@ export class BotHandlers {
           ctx,
           message,
           selectedTool,
-          analysis
+          analysis.tool_reasoning
         );
       } else if (analysis.action === "ask_confirmation") {
         // Medium confidence - ask for confirmation first
@@ -176,7 +176,7 @@ export class BotHandlers {
     ctx: BotContext,
     userMessage: string,
     selectedTool: any,
-    analysis: any
+    reasoning?: string
   ) {
     try {
       // First, try to parse parameters from the user's message
@@ -189,7 +189,9 @@ export class BotHandlers {
       if (parsing.action === "execute" && parsing.parameters) {
         // We have all parameters, execute the tool
         await ctx.reply(
-          `🤖 *Executing ${selectedTool.name}...*\n\n${analysis.recommendedTool.reasoning}`
+          `🤖 *Executing ${selectedTool.name}${
+            reasoning ? `...*\n\n${reasoning}` : ""
+          }`
         );
 
         const result = await this.mcpService.callTool(

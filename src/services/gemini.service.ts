@@ -1,7 +1,12 @@
 import { GoogleGenAI } from "@google/genai";
 import { appConfig } from "../config/config.js";
 import type { AiResponse, McpTool } from "../types/index.js";
-import { promptsFromBotToIA, promptSchemas } from "../prompts.js";
+import { promptsFromBotToIA } from "../prompts";
+import {
+  ParameterParsingSchemaType,
+  ToolAnalysisSchemaType,
+  UserIntentSchemaType,
+} from "../prompt-schemas";
 
 export class GeminiService {
   private ai: GoogleGenAI;
@@ -45,11 +50,7 @@ export class GeminiService {
     }
   }
 
-  async analyzeUserIntent(message: string): Promise<{
-    intent: "action_request" | "general_question" | "greeting" | "help";
-    confidence: number;
-    suggestedAction?: string;
-  }> {
+  async analyzeUserIntent(message: string): Promise<UserIntentSchemaType> {
     try {
       const prompt = promptsFromBotToIA.askUserIntentPrompt(message);
 
@@ -58,7 +59,6 @@ export class GeminiService {
         contents: prompt,
         config: {
           responseMimeType: "application/json",
-          responseSchema: promptSchemas.UserIntentSchema,
           temperature: 0.1, // Lower temperature for more reliable JSON
         },
       });
@@ -84,16 +84,7 @@ export class GeminiService {
   async analyzeToolSelection(
     userMessage: string,
     availableTools: McpTool[]
-  ): Promise<{
-    action: "execute_automatically" | "ask_confirmation" | "no_tool_needed";
-    confidence: number;
-    tool?: {
-      name: string;
-      reasoning: string;
-      parameters: Record<string, any>;
-    };
-    message: string;
-  }> {
+  ): Promise<ToolAnalysisSchemaType> {
     try {
       const prompt = promptsFromBotToIA.analyzeToolSelectionPrompt(
         userMessage,
@@ -106,7 +97,6 @@ export class GeminiService {
         config: {
           systemInstruction: promptsFromBotToIA.toolAnalysisSystemInstruction,
           responseMimeType: "application/json",
-          responseSchema: promptSchemas.ToolAnalysisSchema,
           temperature: 0.1, // Lower temperature for more reliable JSON
         },
       });
@@ -133,11 +123,7 @@ export class GeminiService {
     userInput: string,
     toolName: string,
     toolSchema: any
-  ): Promise<{
-    action: "execute" | "ask_more";
-    parameters?: Record<string, any>;
-    message?: string;
-  }> {
+  ): Promise<ParameterParsingSchemaType> {
     try {
       const prompt = promptsFromBotToIA.parseToolParametersPrompt(
         userInput,
@@ -152,7 +138,6 @@ export class GeminiService {
           systemInstruction:
             promptsFromBotToIA.parameterParsingSystemInstruction,
           responseMimeType: "application/json",
-          responseSchema: promptSchemas.ParameterParsingSchema,
           temperature: 0.1, // Lower temperature for more reliable JSON
         },
       });
@@ -161,6 +146,7 @@ export class GeminiService {
 
       // More robust JSON parsing
       const text = response.text?.trim();
+      console.log("Parsed text:", text);
       if (!text) {
         throw new Error("Empty response from Gemini");
       }
@@ -170,6 +156,7 @@ export class GeminiService {
       console.error("Error parsing tool parameters:", error);
       return {
         action: "ask_more",
+        parameters: {},
         message:
           "I couldn't understand the parameters. Please provide more details.",
       };

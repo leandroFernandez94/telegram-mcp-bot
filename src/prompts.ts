@@ -1,11 +1,5 @@
 import zod from "zod";
 import { McpTool } from "./types";
-import {
-  UserIntentSchema,
-  UserInitialPromptSchema,
-  ToolAnalysisSchema,
-  ParameterParsingSchema,
-} from "./prompt-schemas";
 
 // Prompts from the bot to the IA client
 export const promptsFromBotToIA = {
@@ -15,24 +9,13 @@ export const promptsFromBotToIA = {
       Message: "${userMessage}"
       
       You must respond ONLY with a valid JSON object matching this exact schema. Do not include any explanation or extra text.
-      Schema: ${JSON.stringify(zod.toJSONSchema(UserIntentSchema), null, 2)}`,
-
-  answerUserInitialPrompt: (
-    tools: McpTool[],
-    userPrompt: string
-  ) => `The user is asking for an action. Here are the available MCP tools: ${JSON.stringify(
-    tools
-  )}. 
-          Suggest which tool might be helpful for their request: "${userPrompt}". 
-          If you think a specific tool would help, mention it and ask if they'd like to use it.
-          If no tool seems relevant, provide a general helpful response.
-          
-          You must respond ONLY with a valid JSON object matching this exact schema. Do not include any explanation or extra text.
-          Schema: ${JSON.stringify(
-            zod.toJSONSchema(UserInitialPromptSchema),
-            null,
-            2
-          )}`,
+      
+      Expected JSON format:
+      {
+        "intent": "action_request" | "general_question" | "greeting" | "help",
+        "confidence": number (0-1),
+        "suggestedAction": "optional string"
+      }`,
 
   analyzeToolSelectionPrompt: (
     userMessage: string,
@@ -51,7 +34,17 @@ Based on the user's request, determine:
 4. If you can extract parameters from the user's message
 
 You must respond ONLY with a valid JSON object matching this exact schema. Do not include any explanation or extra text.
-Schema: ${JSON.stringify(zod.toJSONSchema(ToolAnalysisSchema), null, 2)}`,
+
+Expected JSON format:
+{
+  "action": "execute_automatically" | "ask_confirmation" | "no_tool_needed",
+  "confidence": number (0-1),
+  "tool_name": "string (optional)",
+  "tool_description": "string (optional)",
+  "tool_reasoning": "string (optional)",
+  "tool_parameters": object | string (optional, dynamic key-value pairs),
+  "message": "string (required, user-facing message)"
+}`,
 
   parseToolParametersPrompt: (
     userInput: string,
@@ -66,7 +59,13 @@ Tool Schema: ${JSON.stringify(toolSchema, null, 2)}
 Extract the appropriate parameters from the user input. If you have enough information to execute the tool, provide the parameters. If you need more information, ask specifically for what's missing.
 
 You must respond ONLY with a valid JSON object matching this exact schema. Do not include any explanation or extra text.
-Schema: ${JSON.stringify(zod.toJSONSchema(ParameterParsingSchema), null, 2)}`,
+
+Expected JSON format:
+{
+  "action": "execute" | "ask_more",
+  "parameters": object | string (dynamic key-value pairs),
+  "message": "string (optional, for clarification or requests)"
+}`,
 
   formatMcpResponsePrompt: (
     toolName: string,
@@ -119,12 +118,4 @@ Your job is to:
 4. Ask for specific missing information if needed
 
 Always respond with valid JSON. Be specific when asking for missing information and match the exact parameter names from the schema.`,
-};
-
-// Schema exports for Gemini structured responses
-export const promptSchemas = {
-  UserIntentSchema,
-  UserInitialPromptSchema,
-  ToolAnalysisSchema,
-  ParameterParsingSchema,
 };
