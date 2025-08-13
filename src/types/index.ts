@@ -6,7 +6,8 @@ export interface BotContext extends TelegrafContext {
       | "main_menu"
       | "awaiting_prompt"
       | "selecting_action"
-      | "collecting_parameters";
+      | "collecting_parameters"
+      | "awaiting_confirmation";
     lastAction?: string;
     selectedTool?: McpTool;
   };

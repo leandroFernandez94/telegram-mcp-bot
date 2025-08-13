@@ -102,46 +102,67 @@ export function formatSuccessMessage(message: string): string {
 }
 
 export function formatWelcomeMessage(): string {
-  return `🤖 **Welcome to the AI Assistant Bot!**
+  return `🤖 **Welcome to your AI Assistant!**
 
-I can help you in two ways:
+I'm here to help you with various tasks using powerful tools and AI capabilities.
 
-1️⃣ **Browse and use available tools** from the connected MCP server
-2️⃣ **Chat with AI** for general questions and assistance
+**How it works:**
+✨ Just tell me what you need in natural language!
+🔍 I'll analyze your request and find the best way to help
+🛠️ If I can use a tool to assist you, I'll either:
+   • Execute it automatically (if I'm confident)
+   • Ask for your confirmation first
+   • Request more details if needed
 
-**Getting Started:**
-• Type /menu to see available actions
-• Type /help for more information
-• Just send me a message to start chatting!
+**Examples:**
+• "Read my latest emails from LinkedIn"
+• "What's the weather like today?"
+• "Help me analyze this data"
+• "Schedule a meeting for tomorrow"
 
-*Powered by Gemini 2.5 Flash and Model Context Protocol*`;
+**Commands:**
+• \`/help\` - Show help information
+• \`/status\` - Check system status
+• \`/cancel\` - Cancel current operation
+
+*Just start chatting - I'll understand what you need!* 💬`;
 }
 
 export function formatHelpMessage(): string {
-  return `🆘 **Help & Commands**
+  return `🆘 **Help & Instructions**
+
+**How to Use Your AI Assistant:**
+
+🗣️ **Natural Conversation:**
+Simply tell me what you want to do in plain English. I'll understand your intent and help accordingly.
+
+🤖 **Intelligent Tool Selection:**
+I have access to various tools and will automatically:
+• **High Confidence:** Execute tools immediately when I'm sure
+• **Medium Confidence:** Ask for confirmation before proceeding  
+• **Low Confidence:** Provide general AI assistance
 
 **Available Commands:**
-• \`/start\` - Start the bot and see welcome message
-• \`/menu\` - Show main menu with available actions
-• \`/tools\` - List all available MCP tools
-• \`/prompts\` - List all available MCP prompts
-• \`/resources\` - List all available MCP resources
 • \`/status\` - Check MCP server connection status
 • \`/cancel\` - Cancel current operation and return to main menu
 • \`/help\` - Show this help message
 
-**How to Use:**
-1. **Action Picker Mode:** Use /menu to browse and select from available MCP tools
-2. **Chat Mode:** Just send any message for AI-powered conversation
+**Examples of What I Can Do:**
+• "Read my emails from a specific sender"
+• "Get the latest news about technology"
+• "Help me write a professional email"
+• "Analyze some data for me"
+• "What can you help me with?"
 
-**Examples:**
-• "What's the weather like today?" (AI will use available weather tools)
-• "Help me write an email" (AI assistance)
-• Use /menu → select tool → provide parameters → tool executes
+**Smart Features:**
+✅ Automatic parameter extraction from your messages
+✅ Confirmation prompts for important actions
+✅ Natural language understanding
+✅ Context-aware responses
 
-*Tip: Use /cancel anytime to exit the current flow and return to the main menu.*
+*Tip: Use /cancel anytime to start over or if something goes wrong.*
 
-*Need more help? Just ask me anything!*`;
+*Just tell me what you need - I'm here to help!* 🚀`;
 }
 
 export function getSessionState(ctx: BotContext) {
@@ -155,6 +176,7 @@ export function setSessionState(
     | "awaiting_prompt"
     | "selecting_action"
     | "collecting_parameters"
+    | "awaiting_confirmation"
 ) {
   if (!ctx.session) {
     ctx.session = {};
